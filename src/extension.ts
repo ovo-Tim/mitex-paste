@@ -31,10 +31,7 @@ class MitexPasteProvider implements vscode.DocumentPasteEditProvider {
     if (!item) {
       return undefined;
     }
-    const value = await item.value();
-    if (typeof value !== "string") {
-      return undefined;
-    }
+    const value = await item.asString();
 
     let convert;
     try {

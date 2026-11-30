@@ -50,12 +50,12 @@ check(
 check(
   "inline $...$ converts to typst inline math",
   convertPastedLatex("$\\frac{1}{2}$", convert)?.insertText,
-  "$frac(1 ,2 )$",
+  "$frac(1, 2)$",
 );
 check(
   "display $$...$$ converts to typst display math",
   convertPastedLatex("$$\\frac{1}{2}$$", convert)?.insertText,
-  "$ frac(1 ,2 ) $",
+  "$ frac(1, 2) $",
 );
 check(
   "display \\[...\\] converts to typst display math",
@@ -65,7 +65,7 @@ check(
 check(
   "\\(...\\) converts to inline math",
   convertPastedLatex("\\(x^2\\)", convert)?.insertText,
-  "$x ^(2 )$",
+  "$x^(2)$",
 );
 check(
   "trailing punctuation is preserved",
@@ -95,7 +95,7 @@ check(
 check(
   "force converts anything with a latex signal",
   convertPastedLatex("\\frac{1}{2}", convert, { force: true })?.insertText,
-  "$frac(1 ,2 )$",
+  "$frac(1, 2)$",
 );
 check(
   "force still refuses plain prose",
@@ -108,12 +108,45 @@ check(
     "$$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}$$",
     convert,
   )?.insertText,
-  "$ pmatrix( a  zws , b  zws ; c  zws , d  ) $",
+  "$ pmatrix(a zws, b zws; c zws, d) $",
 );
 check(
   "empty clipboard is ignored",
   convertPastedLatex("   ", convert),
   undefined,
+);
+
+// --- whitespace normalization ---------------------------------------------
+
+check(
+  "cleans attachments and function arguments without merging names",
+  convertPastedLatex(String.raw`\lim_{x\to0}\frac{\sin x}{x}=1`, convert)?.insertText,
+  "$lim_(x -> 0)frac(sin x, x)= 1$",
+);
+check(
+  "separate named symbols stay separate",
+  convertPastedLatex(String.raw`\alpha\beta`, convert)?.insertText,
+  "$alpha beta$",
+);
+check(
+  "embedded content keeps spaces and nested semicolons",
+  convertPastedLatex(String.raw`\text{hello [a; b]  world}+\frac{1}{2}`, convert)?.insertText,
+  String.raw`$#textmath[hello \[a\; b\]  world];+ frac(1, 2)$`,
+);
+check(
+  "quoted text is not reformatted",
+  convertPastedLatex("\\alpha", () => 'frac( "a  (b, c) _ d",2 )')?.insertText,
+  '$frac("a  (b, c) _ d", 2)$',
+);
+check(
+  "spacing before parentheses does not become a function call",
+  convertPastedLatex("\\alpha", () => "alpha  ( x )")?.insertText,
+  "$alpha (x)$",
+);
+check(
+  "escaped attachment characters remain literal",
+  convertPastedLatex(String.raw`$a\_ b$`, convert)?.insertText,
+  String.raw`$a \_ b$`,
 );
 
 // --- math region detection -------------------------------------------------

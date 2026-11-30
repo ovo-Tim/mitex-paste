@@ -100,9 +100,49 @@ export function looksLikeLatexMath(t: string): boolean {
   return hasLatexSignal(t);
 }
 
+/** Clean generated math, without joining identifiers or altering literal content. */
+function formatMathWhitespace(math: string): string {
+  // Opaque tokens must not be reformatted. MiTeX's embedded #code/content
+  // expressions end at a top-level semicolon; preserve them byte-for-byte.
+  // If no terminator exists, conservatively preserve the remaining code.
+  const tokens = math.split(/("(?:\\[\s\S]|[^"\\])*"|\\[\s\S]|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*(?:\r?\n|$)|#)/g);
+  let codeDepth: number | undefined;
+  let result = "";
+  for (let index = 0; index < tokens.length; index++) {
+    let token = tokens[index];
+    if (index % 2) {
+      result += token;
+      if (token === "#" && codeDepth === undefined) codeDepth = 0;
+      continue;
+    }
+    if (codeDepth !== undefined) {
+      let end = 0;
+      for (; end < token.length; end++) {
+        const char = token[end];
+        if ("([{".includes(char)) codeDepth++;
+        else if (")]}".includes(char)) codeDepth--;
+        else if (char === ";" && codeDepth === 0) {
+          codeDepth = undefined;
+          end++;
+          break;
+        }
+      }
+      result += token.slice(0, end);
+      token = token.slice(end);
+    }
+    result += token
+      .replace(/\s+/g, " ")
+      .replace(/\( +/g, "(")
+      .replace(/ +([),;])/g, "$1")
+      .replace(/([,;]) */g, "$1 ")
+      .replace(/ *([_^]) */g, "$1");
+  }
+  return result.trim();
+}
+
 function convertBody(body: string, convert: MathConverter): string | undefined {
   try {
-    const out = convert(body).trim();
+    const out = formatMathWhitespace(convert(body));
     return out || undefined;
   } catch {
     // Unsupported LaTeX: let the standard paste go through unchanged.

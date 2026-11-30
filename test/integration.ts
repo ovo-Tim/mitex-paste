@@ -31,11 +31,11 @@ export async function run(): Promise<void> {
 
   // Bare LaTeX outside math: wrapped as inline typst math.
   await pasteAt(editor, new vscode.Position(0, 0), "\\frac{1}{2}");
-  assert.equal(doc.lineAt(0).text, "$frac(1 ,2 )$");
+  assert.equal(doc.lineAt(0).text, "$frac(1, 2)$");
 
   // Delimited inline LaTeX: delimiters mapped to typst inline math.
   await pasteAt(editor, await startNewLine(editor), "\\(x^2\\)");
-  assert.equal(doc.lineAt(1).text, "$x ^(2 )$");
+  assert.equal(doc.lineAt(1).text, "$x^(2)$");
 
   // Bare LaTeX inside a math region: inserted without `$`.
   const mathLine = await startNewLine(editor);
@@ -48,6 +48,11 @@ export async function run(): Promise<void> {
   // Plain prose is refused by the manual command.
   await pasteAt(editor, await startNewLine(editor), "hello world");
   assert.equal(doc.lineAt(3).text, "");
+
+  // Note: the Cmd+V paste-widget path itself cannot be triggered from the
+  // extension API (executeCommand("editor.action.clipboardPasteAction")
+  // bypasses paste providers). It is covered end-to-end by
+  // scripts/e2e-paste.mjs, which drives a real DOM paste event via CDP.
 
   console.log("integration tests passed");
 }

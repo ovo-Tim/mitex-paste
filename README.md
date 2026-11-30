@@ -27,12 +27,15 @@ external tools or CLI installs are required.
 
 | Clipboard (LaTeX)               | Pasted (Typst)                  |
 | ------------------------------- | ------------------------------- |
-| `\frac{1}{2}`                   | `$frac(1 ,2 )$`                 |
-| `$$\begin{pmatrix} a & b \\ c & d \end{pmatrix}$$` | `$ pmatrix( a  zws , b  zws ; c  zws , d  ) $` |
-| `\int_{-\infty}^{\infty} e^{-x^2} dx` | `$ integral _(- oo )^(oo ) e ^(- x ^(2 )) d x $` |
+| `\frac{1}{2}`                   | `$frac(1, 2)$`                 |
+| `$$\begin{pmatrix} a & b \\ c & d \end{pmatrix}$$` | `$ pmatrix(a zws, b zws; c zws, d) $` |
+| `\int_{-\infty}^{\infty} e^{-x^2} dx` | `$integral_(- oo)^(oo) e^(- x^(2)) d x$` |
 
-Conversion output follows MiTeX conventions (e.g. `zws` separators in
-matrices); it renders correctly in Typst.
+Redundant generated whitespace is cleaned up; spaces separating symbols
+(e.g. `alpha beta`), text content, and display-math delimiters are preserved.
+MiTeX-specific helper names such as `pmatrix`, `mitexsqrt`, and `textmath`
+are retained and require their corresponding definitions in the Typst
+document; the extension does not insert helper imports.
 
 ## Settings
 
@@ -49,7 +52,9 @@ pnpm install
 pnpm build        # bundle the extension into out/
 pnpm test         # unit tests for the conversion logic
 pnpm typecheck
-node scripts/run-integration.mjs   # end-to-end tests in a real VS Code window
+node scripts/run-integration.mjs   # manual-command integration checks
+pnpm package
+pnpm e2e          # macOS: packaged extension + real Cmd+V (requires Tinymist)
 ```
 
 - `wasm/` contains the MiTeX WASM engine, generated with

@@ -2,7 +2,7 @@
   "name": "mitex-paste",
   "displayName": "MiTeX Paste: LaTeX to Typst math",
   "description": "Automatically converts pasted LaTeX equations into Typst math, powered by MiTeX.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "tim",
   "license": "Apache-2.0",
   "engines": {
@@ -50,7 +50,8 @@
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit",
     "test": "node scripts/run-tests.mjs",
-    "package": "vsce package"
+    "package": "vsce package",
+    "e2e": "node scripts/e2e-paste.mjs"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
