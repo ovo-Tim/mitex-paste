@@ -5,6 +5,10 @@
   "version": "0.1.1",
   "publisher": "tim",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ovo-Tim/mitex-paste.git"
+  },
   "engines": {
     "vscode": "^1.97.0"
   },
