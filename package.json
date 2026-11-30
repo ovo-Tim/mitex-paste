@@ -1,0 +1,62 @@
+{
+  "name": "mitex-paste",
+  "displayName": "MiTeX Paste: LaTeX to Typst math",
+  "description": "Automatically converts pasted LaTeX equations into Typst math, powered by MiTeX.",
+  "version": "0.1.0",
+  "publisher": "tim",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.97.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "keywords": [
+    "typst",
+    "latex",
+    "math",
+    "mitex"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "mitexPaste.pasteAsTypstMath",
+        "title": "Paste LaTeX as Typst Math"
+      }
+    ],
+    "paste": [
+      {
+        "command": "mitexPaste.pasteAsTypstMath",
+        "when": "editorTextFocus && editorLangId == typst"
+      }
+    ],
+    "configuration": {
+      "title": "MiTeX Paste",
+      "properties": {
+        "mitexPaste.enabled": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Automatically convert pasted LaTeX equations into Typst math when editing Typst files. The command **Paste LaTeX as Typst Math** is always available as a manual fallback."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node esbuild.mjs",
+    "watch": "node esbuild.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "node scripts/run-tests.mjs",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/vscode": "^1.97.0",
+    "@vscode/vsce": "^3.2.0",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.7.0"
+  }
+}
