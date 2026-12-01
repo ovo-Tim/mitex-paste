@@ -2,7 +2,7 @@
   "name": "mitex-paste",
   "displayName": "MiTeX Paste: LaTeX to Typst math",
   "description": "Automatically converts pasted LaTeX equations into Typst math, powered by MiTeX.",
-  "version": "0.1.1",
+  "version": "0.1.4",
   "publisher": "tim",
   "license": "Apache-2.0",
   "repository": {
@@ -30,6 +30,14 @@
       {
         "command": "mitexPaste.pasteAsTypstMath",
         "title": "Paste LaTeX as Typst Math"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "mitexPaste.undoConvertedPaste",
+        "key": "ctrl+z",
+        "mac": "cmd+z",
+        "when": "editorTextFocus && !editorReadonly && mitexPaste.canUndoConvertedPaste"
       }
     ],
     "paste": [

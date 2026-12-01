@@ -52,9 +52,51 @@ async function waitFor(description, check) {
 }
 
 async function key(key, code, modifiers = 4) {
-  const event = { key, code, modifiers, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0) };
+  const virtualKeys = { Backspace: 8, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, ".": 190 };
+  const event = { key, code, modifiers, windowsVirtualKeyCode: virtualKeys[key] ?? key.toUpperCase().charCodeAt(0) };
   await send("Input.dispatchKeyEvent", { type: "keyDown", ...event });
   await send("Input.dispatchKeyEvent", { type: "keyUp", ...event });
+}
+
+async function expectContent(expected, description) {
+  // Ignore hidden editor instances; inlay hints are disabled in this profile.
+  // Save only once after rendering, avoiding overlapping asynchronous saves.
+  await waitFor(description, async () => {
+    // CDP key events update the model even when an occluded Electron window
+    // defers its paint. Capturing a frame flushes the real editor surface.
+    await send("Page.captureScreenshot");
+    return evaluate(`
+      [...document.querySelectorAll('.editor-instance .view-lines')].some(lines =>
+        lines.checkVisibility() && [...lines.children].map(line => line.textContent).join("\\n")
+          .replaceAll("\\u00a0", " ").trimEnd() === ${JSON.stringify(expected.trimEnd())})
+    `);
+  });
+  await key("s", "KeyS");
+  await waitFor(`saved ${description}`, () => readFileSync(file, "utf8") === expected);
+  assert.equal(readFileSync(file, "utf8"), expected);
+  if (lastClipboard !== undefined) {
+    assert.equal(execFileSync("pbpaste", [], { encoding: "utf8", timeout: 5000 }), lastClipboard,
+      "conversion and undo must not modify the system clipboard");
+  }
+}
+
+async function setContent(text) {
+  await waitFor("editor focus", () => evaluate(`(() => {
+    const input = [...document.querySelectorAll('.editor-instance [role="textbox"]')]
+      .find(element => element.checkVisibility());
+    input?.focus();
+    return input && document.activeElement === input;
+  })()`));
+  await key("a", "KeyA");
+  if (text) await send("Input.insertText", { text });
+  else await key("Backspace", "Backspace", 0);
+  await expectContent(text, "baseline editor content");
+}
+
+async function paste(payload) {
+  execFileSync("pbcopy", [], { input: payload, timeout: 5000 });
+  lastClipboard = payload;
+  await key("v", "KeyV");
 }
 
 try {
@@ -67,6 +109,7 @@ try {
   mkdirSync(join(profile, "User"), { recursive: true });
   writeFileSync(join(profile, "User", "settings.json"), JSON.stringify({
     "update.mode": "none", "workbench.startupEditor": "none", "extensions.autoUpdate": false,
+    "editor.inlayHints.enabled": "off", "editor.autoIndent": "none",
   }));
   writeFileSync(file, "");
 
@@ -79,7 +122,8 @@ try {
   server.close(closed.resolve);
   await closed.promise;
   child = spawn(code, [file, `--user-data-dir=${profile}`, `--extensions-dir=${extensions}`,
-    `--remote-debugging-port=${port}`, "--disable-workspace-trust", "--skip-welcome", "--new-window"],
+    `--remote-debugging-port=${port}`, "--disable-workspace-trust", "--skip-welcome", "--new-window",
+    "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"],
     { stdio: "ignore", detached: true });
 
   const page = await waitFor("workbench debugger", async () => {
@@ -103,6 +147,7 @@ try {
     else result.resolve(message.result);
   };
 
+  await send("Page.bringToFront");
   await waitFor("extension activation", () => {
     const logRoots = readdirSync(join(profile, "logs"));
     return logRoots.some(logRoot => {
@@ -113,37 +158,144 @@ try {
     });
   });
   originalClipboard = execFileSync("pbpaste");
-  for (const [payload, expected] of [["\\frac{1}{2}", "$frac(1, 2)$"], ["hello world", "hello world"]]) {
-    await waitFor("editor focus", () => evaluate(`(() => {
-      const input = document.querySelector('.editor-instance [role="textbox"]');
-      input?.focus();
-      return input && document.activeElement === input;
-    })()`));
-    await key("a", "KeyA");
-    execFileSync("pbcopy", [], { input: payload, timeout: 5000 });
-    lastClipboard = payload;
-    await key("v", "KeyV");
-    await waitFor(`pasted ${JSON.stringify(expected)}`, async () => {
-      const content = await evaluate("document.querySelector('.editor-instance .view-lines')?.innerText");
-      return content?.replaceAll("\u00a0", " ").trim() === expected;
-    });
-    await key("s", "KeyS");
-    await waitFor("saved result", () => readFileSync(file, "utf8").trim() === expected);
-    assert.equal(readFileSync(file, "utf8").trim(), expected);
-    console.log(`PASS real Cmd+V: ${JSON.stringify(payload)} -> ${JSON.stringify(expected)}`);
+  const mixed = "不同的 index 对应不同的 frequency，则 $\\Delta\\omega\\neq0$。";
+  const converted = "不同的 index 对应不同的 frequency，则 $Delta omega != 0$。";
+  const footnotePrefix = "$\n 123 #footnote[\n  ";
+  const footnoteSuffix = "\n ]\n$";
+  for (const [payload, expected] of [
+    ["\\frac{1}{2}", "$frac(1, 2)$"],
+    [String.raw`\begin{aligned}a&=b\\c&=d\end{aligned}`, String.raw`$display(a &= b \ c &= d)$`],
+    [mixed, converted],
+    [`  ${mixed}  `, `  ${converted}  `],
+    [footnotePrefix + mixed + footnoteSuffix, footnotePrefix + converted + footnoteSuffix],
+  ]) {
+    await setContent("");
+    await paste(payload);
+    await expectContent(expected, "converted paste");
+    await key("z", "KeyZ");
+    await expectContent(payload, "first undo restores exact clipboard text");
+    await key("z", "KeyZ");
+    await expectContent("", "second undo removes the raw paste");
+    console.log(`PASS real Cmd+V / Cmd+Z / Cmd+Z: ${JSON.stringify(payload)}`);
   }
+
+  const footnoteBaseline = footnotePrefix + footnoteSuffix;
+  await setContent(footnoteBaseline);
+  await key("ArrowUp", "ArrowUp"); // macOS: start of document.
+  await key("ArrowDown", "ArrowDown", 0);
+  await key("ArrowDown", "ArrowDown", 0);
+  await key("ArrowRight", "ArrowRight"); // end of the indented content line.
+  await paste(mixed);
+  await expectContent(footnotePrefix + converted + footnoteSuffix, "prose pasted inside existing footnote");
+  await key("z", "KeyZ");
+  await expectContent(footnotePrefix + mixed + footnoteSuffix, "footnote raw restoration");
+  await key("z", "KeyZ");
+  await expectContent(footnoteBaseline, "footnote second undo");
+  await paste("\\alpha");
+  await expectContent(footnotePrefix + "$alpha$" + footnoteSuffix, "bare formula inside footnote gets delimiters");
+  await key("z", "KeyZ");
+  await expectContent(footnotePrefix + "\\alpha" + footnoteSuffix, "bare footnote formula raw restoration");
+  await key("z", "KeyZ");
+  await expectContent(footnoteBaseline, "bare footnote formula second undo");
+  console.log("PASS existing math footnote prose / bare math paste and undo");
+
+  const baseline = "prefix ORIGINAL suffix";
+  await setContent(baseline);
+  await key("ArrowLeft", "ArrowLeft");
+  for (let index = 0; index < "prefix ".length; index++) await key("ArrowRight", "ArrowRight", 0);
+  for (let index = 0; index < "ORIGINAL".length; index++) await key("ArrowRight", "ArrowRight", 8);
+  await paste(mixed);
+  await expectContent(`prefix ${converted} suffix`, "converted selection replacement");
+  await key("z", "KeyZ");
+  await expectContent(`prefix ${mixed} suffix`, "first undo restores raw selected paste");
+  await key("z", "KeyZ");
+  await expectContent(baseline, "second undo restores replaced selection");
+  console.log("PASS selection replacement undo history");
+
+  await setContent("left\nleft");
+  await key("ArrowUp", "ArrowUp");
+  await key("ArrowRight", "ArrowRight");
+  await key("ArrowDown", "ArrowDown", 5); // macOS: add cursor below.
+  await paste(mixed);
+  await expectContent(`left${converted}\nleft${converted}`, "native multicursor converted paste");
+  await key("z", "KeyZ");
+  await expectContent(`left${mixed}\nleft${mixed}`, "multicursor raw restoration");
+  await key("z", "KeyZ");
+  await expectContent("left\nleft", "multicursor second undo");
+  console.log("PASS native multicursor paste undo history");
+
+  await setContent("");
+  await paste(mixed);
+  await expectContent(converted, "paste before unrelated edit");
+  await send("Input.insertText", { text: "!" });
+  await expectContent(`${converted}!`, "unrelated edit");
+  await key("z", "KeyZ");
+  await expectContent(converted, "unrelated edit uses ordinary undo, not raw restoration");
+  await key("z", "KeyZ");
+  await expectContent("", "conversion stays invalidated after unrelated edit undo");
+  console.log("PASS unrelated edits invalidate paste undo binding");
+
+  await paste(mixed);
+  await expectContent(converted, "paste before cursor movement");
+  await key("ArrowLeft", "ArrowLeft", 0);
+  await key("z", "KeyZ");
+  await expectContent("", "cursor movement invalidates raw restoration");
+  console.log("PASS cursor movement invalidates paste undo binding");
+
+  await paste(mixed);
+  await expectContent(converted, "paste before choosing native plain text");
+  await key(".", "Period");
+  await waitFor("native Insert Plain Text choice", () => evaluate(`(() => {
+    const option = [...document.querySelectorAll('.action-widget .monaco-list-row')]
+      .find(row => row.innerText.includes('Insert Plain Text'));
+    option?.click();
+    return Boolean(option);
+  })()`));
+  await expectContent(mixed, "native plain-text paste choice");
+  await key("z", "KeyZ");
+  await expectContent("", "native plain-text choice keeps ordinary undo");
+  console.log("PASS native Insert Plain Text choice remains available");
+
+  await paste("hello world");
+  await expectContent("hello world", "ordinary text native paste");
+  await key("z", "KeyZ");
+  await expectContent("", "ordinary text native undo");
+  console.log("PASS ordinary text paste and undo remain native");
   passed = true;
+} catch (error) {
+  if (ws?.readyState === WebSocket.OPEN) {
+    console.error(await evaluate(`JSON.stringify({
+      views: [...document.querySelectorAll('.editor-instance .view-lines')].map(lines => ({
+        text: lines.innerText, content: lines.textContent, visible: lines.checkVisibility()
+      })),
+      focus: document.activeElement?.outerHTML,
+      editors: [...document.querySelectorAll('.tab.active')].map(tab => tab.innerText),
+      notifications: document.querySelector('.notifications-toasts')?.innerText
+    })`));
+    const screenshot = await send("Page.captureScreenshot");
+    writeFileSync(join(base, "failure.png"), Buffer.from(screenshot.data, "base64"));
+  }
+  throw error;
 } finally {
   if (originalClipboard && execFileSync("pbpaste", [], { encoding: "utf8", timeout: 5000 }) === lastClipboard) {
     execFileSync("pbcopy", [], { input: originalClipboard, timeout: 5000 });
   }
   ws?.close();
   for (const result of pending.values()) clearTimeout(result.timer);
-  if (child) {
+  if (child && child.exitCode === null && child.signalCode === null) {
     const stopped = Promise.withResolvers();
     child.once("exit", stopped.resolve);
     try { process.kill(-child.pid, "SIGTERM"); } catch {}
-    await Promise.race([stopped.promise, delay(2000)]);
+    const exited = await Promise.race([
+      stopped.promise.then(() => true),
+      delay(2000).then(() => false),
+    ]);
+    if (!exited) {
+      // Electron may keep its detached process alive after SIGTERM. This is
+      // the isolated test instance, not an existing editor session.
+      try { process.kill(-child.pid, "SIGKILL"); } catch {}
+      await stopped.promise;
+    }
   }
   if (passed) rmSync(base, { recursive: true, force: true });
   else console.error(`Failure logs retained at ${base}`);

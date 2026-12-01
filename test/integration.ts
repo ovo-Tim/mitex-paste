@@ -18,6 +18,24 @@ async function startNewLine(editor: vscode.TextEditor): Promise<vscode.Position>
   return new vscode.Position(doc.lineCount - 1, 0);
 }
 
+async function undoDocument(document: vscode.TextDocument, command = "undo"): Promise<void> {
+  let listener: vscode.Disposable | undefined;
+  let deadline: NodeJS.Timeout | undefined;
+  const changed = new Promise<void>((resolve, reject) => {
+    deadline = setTimeout(() => reject(new Error("Undo did not update the document")), 5000);
+    listener = vscode.workspace.onDidChangeTextDocument((event) => {
+      if (event.document === document && event.contentChanges.length) resolve();
+    });
+  });
+  try {
+    await vscode.commands.executeCommand(command);
+    await changed;
+  } finally {
+    listener?.dispose();
+    clearTimeout(deadline);
+  }
+}
+
 export async function run(): Promise<void> {
   const extension = vscode.extensions.getExtension("tim.mitex-paste");
   assert.ok(extension, "extension tim.mitex-paste is not present");
@@ -48,6 +66,71 @@ export async function run(): Promise<void> {
   // Plain prose is refused by the manual command.
   await pasteAt(editor, await startNewLine(editor), "hello world");
   assert.equal(doc.lineAt(3).text, "");
+
+  // The manual command shares the exact raw-restoration and native undo history.
+  const mixed = "不同的 index 对应不同的 frequency，则 $\\Delta\\omega\\neq0$。";
+  const converted = "不同的 index 对应不同的 frequency，则 $Delta omega != 0$。";
+  const footnotePrefix = "$\n 123 #footnote[\n  ";
+  const footnoteSuffix = "\n ]\n$";
+  const footnoteDoc = await vscode.workspace.openTextDocument({
+    language: "typst",
+    content: footnotePrefix + footnoteSuffix,
+  });
+  const footnoteEditor = await vscode.window.showTextDocument(footnoteDoc);
+  await pasteAt(footnoteEditor, new vscode.Position(2, 2), mixed);
+  assert.equal(footnoteDoc.getText(), footnotePrefix + converted + footnoteSuffix);
+  await undoDocument(footnoteDoc, "mitexPaste.undoConvertedPaste");
+  assert.equal(footnoteDoc.getText(), footnotePrefix + mixed + footnoteSuffix);
+  await undoDocument(footnoteDoc);
+  assert.equal(footnoteDoc.getText(), footnotePrefix + footnoteSuffix);
+  await pasteAt(footnoteEditor, new vscode.Position(2, 2), "\\alpha");
+  assert.equal(footnoteDoc.getText(), footnotePrefix + "$alpha$" + footnoteSuffix);
+
+  const undoDoc = await vscode.workspace.openTextDocument({
+    language: "typst",
+    content: "before ORIGINAL after",
+  });
+  const undoEditor = await vscode.window.showTextDocument(undoDoc);
+  undoEditor.selection = new vscode.Selection(0, 7, 0, 15);
+  await vscode.env.clipboard.writeText(mixed);
+  await vscode.commands.executeCommand("mitexPaste.pasteAsTypstMath");
+  assert.equal(undoDoc.getText(), `before ${converted} after`);
+  await undoDocument(undoDoc, "mitexPaste.undoConvertedPaste");
+  assert.equal(undoDoc.getText(), `before ${mixed} after`);
+  assert.equal(await vscode.env.clipboard.readText(), mixed);
+  await undoDocument(undoDoc);
+  assert.equal(undoDoc.getText(), "before ORIGINAL after");
+
+  const multiDoc = await vscode.workspace.openTextDocument({
+    language: "typst",
+    content: "left\nleft",
+  });
+  const multiEditor = await vscode.window.showTextDocument(multiDoc);
+  multiEditor.selections = [
+    new vscode.Selection(0, 4, 0, 4),
+    new vscode.Selection(1, 4, 1, 4),
+  ];
+  await vscode.commands.executeCommand("mitexPaste.pasteAsTypstMath");
+  assert.equal(multiDoc.getText(), `left${converted}\nleft${converted}`);
+  await undoDocument(multiDoc, "mitexPaste.undoConvertedPaste");
+  assert.equal(multiDoc.getText(), `left${mixed}\nleft${mixed}`);
+  await undoDocument(multiDoc);
+  assert.equal(multiDoc.getText(), "left\nleft");
+
+  await pasteAt(multiEditor, new vscode.Position(0, 4), mixed);
+  await multiEditor.edit((builder) => builder.insert(new vscode.Position(0, 0), "!"));
+  await undoDocument(multiDoc, "mitexPaste.undoConvertedPaste");
+  assert.equal(multiDoc.getText(), `left${converted}\nleft`,
+    "a stale scoped command must perform ordinary undo after an unrelated edit");
+  await undoDocument(multiDoc);
+  assert.equal(multiDoc.getText(), "left\nleft");
+
+  await pasteAt(multiEditor, new vscode.Position(0, 4), mixed);
+  multiEditor.selection = new vscode.Selection(0, 0, 0, 0);
+  await undoDocument(multiDoc, "mitexPaste.undoConvertedPaste");
+  assert.equal(multiDoc.getText(), "left\nleft",
+    "moving the selection must invalidate raw restoration");
+  assert.equal(await vscode.env.clipboard.readText(), mixed);
 
   // Note: the Cmd+V paste-widget path itself cannot be triggered from the
   // extension API (executeCommand("editor.action.clipboardPasteAction")
